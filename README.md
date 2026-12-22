@@ -59,3 +59,24 @@ Build in SamDocker (Alpine clang-17 + ld.lld, PIE required on Android 17):
 ```sh
 ./scripts/build_samdocker.sh src/samnpu_v9_100m.c build/samnpu_cl_v9_100m
 ```
+
+## v10 Lossless FP16 Benchmark (Adreno 735, 106.56M, `steps=16`)
+
+`src/samnpu_v10_100m_fp16.c` delivers pure hardware/algorithmic speedups with **zero quantization** (203.25 MB FP16):
+- `cl_khr_subgroups` (`hw_sg_size=128`) coalesced K-reduction
+- `img_sg_4r_t4`: 4 rows x 4 tokens = 16 FP32 accumulators/thread (Adreno 735 register sweet spot; micro-bench peaks at **93.7 GFLOPS** at `B=32`, **87.7 GFLOPS** at `B=8`)
+- `image2d_t` (`CL_RGBA`, `CL_HALF_FLOAT`) + `read_imagef` TP/L1 texture cache
+- `CL_PERF_HINT_HIGH_QCOM` + `CL_PRIORITY_HINT_HIGH_QCOM`
+
+| Version / Mode | Base Weights | fwd (B=8) | Step Time | fwd tok/s | uniq tok/s | GFLOPS | Loss |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| v7 FP16 B=8 | 203.25 MB FP16 | 53.1 ms | 110.1 ms | 145.3 | — | 25.8 | 6.0501 -> 5.8119 |
+| v9 INT4 2sided | 50.81 MB INT4 | 28.8 ms | 77.8 ms | 205.8 | 102.9 | 36.5 | 6.0012 -> 5.1596 |
+| v9 INT2 1sided | 25.41 MB INT2 | 18.0 ms | 27.0 ms | 296.6 | 296.6 | 52.6 | 5.9070 -> 5.7367 |
+| **v10 FP16 2sided** | **203.25 MB FP16** | **22.8 ms** | **49.5 ms** | **323.2** | **161.6** | **57.3** | 5.6836 -> 5.5400 |
+| **v10 FP16 1sided** | **203.25 MB FP16** | **23.0 ms** | **25.3 ms** | **316.4** | **316.4** | **56.1** | 5.6836 -> 5.6565 |
+
+Build in SamDocker (PIE required on Android 17):
+```sh
+./scripts/build_samdocker.sh src/samnpu_v10_100m_fp16.c build/samnpu_cl_v10_100m_fp16
+```
