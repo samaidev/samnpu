@@ -43,3 +43,19 @@ ADB_TARGET=192.168.0.24:36799 ./scripts/run_tablet.sh
 ## License
 
 MIT License - Copyright (c) 2026 samaidev
+
+## v9 Benchmark (Adreno 735, 106.56M, `steps=16`)
+
+`src/samnpu_v9_100m.c` adds unified `--bits 4|2` and `--1sided` MeZO support.
+
+| Mode | Base Weights | fwd (B=8) | Step Time | fwd tok/s | uniq tok/s | GFLOPS | Loss |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| INT4 2sided | 50.81 MB | 28.8 ms | 77.8 ms | 205.8 | 102.9 | 36.5 | 6.0012 -> 5.1596 |
+| INT4 1sided | 50.81 MB | 28.2 ms | 44.4 ms | 180.2 | 180.2 | 32.0 | 6.0012 -> 5.6368 |
+| INT2 2sided | 25.41 MB | 18.3 ms | 47.1 ms | 339.6 | 169.8 | 60.2 | 5.9070 -> 5.5226 |
+| INT2 1sided | 25.41 MB | 18.0 ms | 27.0 ms | 296.6 | 296.6 | 52.6 | 5.9070 -> 5.7367 |
+
+Build in SamDocker (Alpine clang-17 + ld.lld, PIE required on Android 17):
+```sh
+./scripts/build_samdocker.sh src/samnpu_v9_100m.c build/samnpu_cl_v9_100m
+```
