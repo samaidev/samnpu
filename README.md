@@ -80,3 +80,49 @@ Build in SamDocker (PIE required on Android 17):
 ```sh
 ./scripts/build_samdocker.sh src/samnpu_v10_100m_fp16.c build/samnpu_cl_v10_100m_fp16
 ```
+
+## v14 lal-JEPA Micro-Demo (Adreno 735)
+
+`src/samnpu_v14_lal_jepa_gpu_fp16.c` moves LAL-Ponder, the JEPA future predictor and LeJEPA SIGReg (Epps-Pulley) entirely onto OpenCL GPU kernels:
+
+- **100% GPU-resident, zero-roundtrip lossless FP16**: eliminates v13's +7.5 ms host h0 readback / CPU loops / y_mix writeback
+- All parameters (LoRA + Ponder + JEPA) perturbed on-GPU by the exact same MeZO seed
+- Zero ternary quantization, zero EMA teacher, zero stop-grad hacks (toy vocab 256, micro-demo scale)
+
+## v15 Real lalmodel Trainer (Adreno 735, lalmodel Sprout trunk, real LALT16 data, `steps=300+400`)
+
+`src/samnpu_v15_lal_jepa_gpu_fp16.c` turns the v14 micro-demo into a real lalmodel trainer on the NPU:
+
+- **lalmodel Sprout-faithful trunk**: V=32768 (LALT16 BPE) / D=512 / H=2048 / L=10, frozen FP16
+  (112.0 MB) + trainable fp32 adapters (LoRA q/v/o + wpe + Ponder + JEPA = 337,414 params),
+  **causal online-softmax attention** (GPU kernel, T=128 window), tied-wte head, GPU
+  cross-entropy — 100% GPU-resident, only ~1.5 KB of scalar readbacks per forward.
+- **Real data**: LALT16 loader (uint16 BPE ids, int64 offsets, `.idx` cache) over
+  `tchbcb/lalmodel-data` (CCI2+CNews, 1.44B tokens); W=8 windows x T=128 tokens per forward,
+  prediction rows every 32 tokens.
+- **Anti-collapse upgrade** (from `galilai-group/lejepa` + `vanwayplus/open_solved_jepa`):
+  faithful LeJEPA SIGReg (Epps-Pulley, t∈[0,3], 17 knots, symmetric 2dt/dt weights, xN,
+  M=256 fresh unit projections per step), centered linear CKA on (pred dz, true dz),
+  pairwise-difference cosine, smooth-L1 norm match, and GPU collapse monitors
+  (participation ratio PR = tr(G)^2/||G||_F^2, mean off-diagonal cosine).
+- **MeZO 2-sided SPSA** (v14 recipe: eps=1e-3, clip=2, cosine LR) with per-step checkpoint
+  save/resume (`--save`/`--resume`/`--save-every`).
+
+Run (host side via adb, Adreno 735, 8 windows x 128 tokens = 1024 tok/fwd):
+
+| Run | Steps | CE | SIGReg | PR | mcos | tok/s | GFLOPS |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| run1 | 300 | 10.4655 -> 10.4101 | 8.01 -> 6.46 | 5.57 -> 6.25 | 0.330 -> 0.294 | 355 | 120.8 |
+| run2 (resume) | 400 | 10.4582 -> 10.4831 | 8.58 -> 9.01 | 4.85 -> 4.68 | 0.374 -> 0.386 | 352 | 119.8 |
+
+Init CE = 10.47 ~= ln(32768) as expected for the random frozen trunk; LoRA-only MeZO descends
+slowly — the trunk stays frozen by design (FP16 images are immutable on GPU), so v15 is an
+adapter trainer / anti-collapse testbed, not a from-scratch pretrainer.
+
+Build & run (host side via adb):
+```sh
+./scripts/build_samdocker.sh src/samnpu_v15_lal_jepa_gpu_fp16.c build/samnpu_cl_v15_lal_jepa_fp16
+adb push build/samnpu_cl_v15_lal_jepa_fp16 /data/local/tmp/samnpu/
+adb shell "cd /data/local/tmp/samnpu && LD_LIBRARY_PATH=/vendor/lib64:/system/lib64 \
+  ./samnpu_cl_v15_lal_jepa_fp16 --steps 300 --data cci2_clean.bin16 --save v15_run1.pt"
+```
