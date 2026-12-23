@@ -81,7 +81,15 @@ Build in SamDocker (PIE required on Android 17):
 ./scripts/build_samdocker.sh src/samnpu_v10_100m_fp16.c build/samnpu_cl_v10_100m_fp16
 ```
 
-## v15 Benchmark (Adreno 735, lalmodel Sprout trunk, real LALT16 data, `steps=300+400`)
+## v14 lal-JEPA Micro-Demo (Adreno 735)
+
+`src/samnpu_v14_lal_jepa_gpu_fp16.c` moves LAL-Ponder, the JEPA future predictor and LeJEPA SIGReg (Epps-Pulley) entirely onto OpenCL GPU kernels:
+
+- **100% GPU-resident, zero-roundtrip lossless FP16**: eliminates v13's +7.5 ms host h0 readback / CPU loops / y_mix writeback
+- All parameters (LoRA + Ponder + JEPA) perturbed on-GPU by the exact same MeZO seed
+- Zero ternary quantization, zero EMA teacher, zero stop-grad hacks (toy vocab 256, micro-demo scale)
+
+## v15 Real lalmodel Trainer (Adreno 735, lalmodel Sprout trunk, real LALT16 data, `steps=300+400`)
 
 `src/samnpu_v15_lal_jepa_gpu_fp16.c` turns the v14 micro-demo into a real lalmodel trainer on the NPU:
 
@@ -111,6 +119,7 @@ Init CE = 10.47 ~= ln(32768) as expected for the random frozen trunk; LoRA-only 
 slowly — the trunk stays frozen by design (FP16 images are immutable on GPU), so v15 is an
 adapter trainer / anti-collapse testbed, not a from-scratch pretrainer.
 
+Build & run (host side via adb):
 ```sh
 ./scripts/build_samdocker.sh src/samnpu_v15_lal_jepa_gpu_fp16.c build/samnpu_cl_v15_lal_jepa_fp16
 adb push build/samnpu_cl_v15_lal_jepa_fp16 /data/local/tmp/samnpu/
