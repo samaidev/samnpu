@@ -126,3 +126,41 @@ adb push build/samnpu_cl_v15_lal_jepa_fp16 /data/local/tmp/samnpu/
 adb shell "cd /data/local/tmp/samnpu && LD_LIBRARY_PATH=/vendor/lib64:/system/lib64 \
   ./samnpu_cl_v15_lal_jepa_fp16 --steps 300 --data cci2_clean.bin16 --save v15_run1.pt"
 ```
+
+## v16 Marathon-Stable Trainer (lalmodel v33.x stability fixes on the NPU MeZO path)
+
+`src/samnpu_v16_lal_jepa_gpu_fp16.c` ports the lalmodel v33.x marathon fixes (proven on the CUDA path) to the NPU:
+
+- **[v33.5] global cosine horizon**: checkpoints carry the global step; `--sched-steps N` stretches the schedule over the marathon total. v15's run2 root cause: resume restarted the cosine at full LR over converged adapters (CE 10.458→10.483, PR 4.85→4.68).
+- **[v33.7a] `--restart-cap f`**: caps resumed LR at f x peak (legacy ckpts).
+- **[v33.8] NaN/Inf immunity (MeZO form)**: non-finite `lp/ln/g` skips the apply, restores unperturbed weights, keeps training (v15's clip comparisons silently passed NaN through).
+- **[v33.7b] health probe**: per-buffer nan/inf + max|w| scan after resume, on immunity hits, and every `--probe K` steps.
+- **fix**: pt arrays held 68 buffers but were sized `NUM_LAYERS*6+7` — the `pb` handle was an out-of-bounds stack write present since v15 (caught by `-Warray-bounds`).
+
+**Marathon verdict (Adreno 735, LALT16 real data, `--sched-steps 700`, run C 300 steps + run D resume 400):**
+
+| Seam gs=299→300 | lr at 299 | lr at 300 | LR jump | Run D CE | Run D PR | Run D mcos |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| v15 run2 (bug) | 0.00613 | **0.01000** | +0.00387 cliff | 10.4582 -> **10.4831** (reversed) | 4.85 -> **4.68** | 0.374 -> **0.386** |
+| **v16 run D (fixed)** | 0.00613 | **0.00610** | **-0.00003** | 10.4192 -> **10.4155** | 2.39 -> **3.83** | 0.588 -> **0.444** |
+
+Run D: SIGReg 15.00 -> 10.76; 349.9 tok/s / 119.0 GFLOPS (parity with v15: 352 / 119.8).
+
+Build & run inside the SamDocker tablet (no adb — the terminal IS the tablet):
+
+```sh
+./scripts/build_samdocker.sh src/samnpu_v16_lal_jepa_gpu_fp16.c build/samnpu_cl_v16_lal_jepa_fp16
+./scripts/run_gpu.sh ./build/samnpu_cl_v16_lal_jepa_fp16 --steps 300 \
+  --sched-steps 700 --data ~/lalmodel/data/cci2_clean.bin16 --save v16_runC.pt
+./scripts/run_gpu.sh ./build/samnpu_cl_v16_lal_jepa_fp16 --steps 400 \
+  --sched-steps 700 --data ~/lalmodel/data/cci2_clean.bin16 --resume v16_runC.pt
+```
+
+### GPU rescue (proot guests without /vendor)
+
+SamDocker's proot guest cannot see `/vendor` (samcommand binds /system, /apex but not /vendor), so
+`libOpenCL.so` vanishes after app restarts. `scripts/run_gpu.sh` + `docs/GPU-RESCUE.md` document the
+persistent fix: mirror the 13-lib Adreno OpenCL closure (incl. the `libllvm-qcom.so` kernel compiler)
+into `/usr/local/lib/gpu` via samcommand's host-side `/ls` + `/download` + `/upload`, then run under
+`LD_LIBRARY_PATH` — verified at 346-350 tok/s / 117.7-119.0 GFLOPS on Adreno 735, parity with the
+pre-restart /vendor path.
